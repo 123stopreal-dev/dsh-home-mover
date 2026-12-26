@@ -182,7 +182,7 @@ tests\       集成测试与 DSH 进程检测替身
 
 ## 版本
 
-当前版本：`0.2.0`
+当前版本：`0.2.0`。历史版本见 [CHANGELOG.md](CHANGELOG.md)，发布流程见 [RELEASING.md](RELEASING.md)。
 
 ## 许可
 
