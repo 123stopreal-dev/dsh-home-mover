@@ -6,9 +6,7 @@
 
 **DeepSeek Harness 数据迁移与工作区搬家工具**
 
-把 `DSH_HOME` 和占用大的工作区目录安全搬到别的磁盘：复制校验后用 `DSH_HOME` 或目录联接保持原路径可用，还能扫描并修复配置里残留的旧路径。
-
-[下载最新版](https://github.com/123stopreal-dev/dsh-home-mover/releases/latest) · [MIT 许可](LICENSE)
+[下载最新版](https://github.com/123stopreal-dev/dsh-home-mover/releases/latest)
 
 > 这是一个第三方社区工具，不是 DeepSeek 官方产品。
 
