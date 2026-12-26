@@ -10,18 +10,6 @@
 
 > 这是一个第三方社区工具，不是 DeepSeek 官方产品。
 
-## 界面预览
-
-示意图使用示例路径，不是实际用户数据。
-
-![迁移首页](assets/screenshot-migration.png)
-
-![附加数据](assets/screenshot-extras.png)
-
-<p align="center">
-  <img src="assets/screenshot-restart.png" width="420" alt="需要重启电脑提示">
-</p>
-
 ## 0.3.0 的主要变化
 
 - 新增“工作区”页：自动读取 DSH 工作区注册表，支持把整个工作区搬家到新根目录，或分析并移出占用大的子目录；两者都通过目录联接保持原路径可用，并支持撤销、保留与清理旧备份。
