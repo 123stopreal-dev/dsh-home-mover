@@ -5,6 +5,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace DshMover
@@ -62,7 +63,8 @@ namespace DshMover
 
             _originalUser = Environment.GetEnvironmentVariable("DSH_HOME", EnvironmentVariableTarget.User);
             _originalProcess = Environment.GetEnvironmentVariable("DSH_HOME");
-            _root = Path.Combine(@"E:\DSH-Mover\obj", "integration-" + Guid.NewGuid().ToString("N"));
+            _root = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "integration-" + Guid.NewGuid().ToString("N"));
+            bool canWriteUserEnvironment = ProbeUserEnvironment();
 
             try
             {
@@ -70,23 +72,34 @@ namespace DshMover
                 MoverStorage.DataDirectory = Path.Combine(_root, "mover-state");
                 Environment.SetEnvironmentVariable("DSH_TEST_SIMULATE_DSH_RUNNING", "0");
                 SetupFixture();
-                Environment.SetEnvironmentVariable("DSH_HOME", null);
-                Environment.SetEnvironmentVariable("DSH_HOME", _source, EnvironmentVariableTarget.User);
-                DshEnvironment.BroadcastEnvironmentChange();
+                if (canWriteUserEnvironment)
+                {
+                    Environment.SetEnvironmentVariable("DSH_HOME", null);
+                    Environment.SetEnvironmentVariable("DSH_HOME", _source, EnvironmentVariableTarget.User);
+                    DshEnvironment.BroadcastEnvironmentChange();
 
-                DshHomeInfo info = DshEnvironment.GetHomeInfo();
-                Check(info.UserPresent && DshEnvironment.SamePath(info.UserRawValue, _source),
-                    "fixture DSH_HOME is the persistent test source");
-                Check(!info.ProcessOverrides && DshEnvironment.SamePath(info.EffectivePath, _source),
-                    "test source is the effective DSH_HOME");
+                    DshHomeInfo info = DshEnvironment.GetHomeInfo();
+                    Check(info.UserPresent && DshEnvironment.SamePath(info.UserRawValue, _source),
+                        "fixture DSH_HOME is the persistent test source");
+                    Check(!info.ProcessOverrides && DshEnvironment.SamePath(info.EffectivePath, _source),
+                        "test source is the effective DSH_HOME");
 
-                _form = new MainForm();
-                TestMigration();
-                TestRunningGuard();
-                TestExtraDataMove();
-                TestRestartDialog();
-                TestRestartLockUi();
-                TestRestartResolution();
+                    _form = new MainForm();
+                    TestMigration();
+                    TestRunningGuard();
+                    TestExtraDataMove();
+                    TestRestartDialog();
+                    TestRestartLockUi();
+                    TestRestartResolution();
+                }
+                else
+                {
+                    Console.WriteLine("SKIP persistent DSH_HOME checks: user environment registry access is not available in this environment.");
+                    Environment.SetEnvironmentVariable("DSH_HOME", _source);
+                    DshEnvironment.BroadcastEnvironmentChange();
+                    _form = new MainForm();
+                    TestWorkspaceAndAuditPages();
+                }
             }
             catch (Exception ex)
             {
@@ -99,15 +112,23 @@ namespace DshMover
                 {
                     Environment.SetEnvironmentVariable("DSH_TEST_SIMULATE_DSH_RUNNING", null);
                     Environment.SetEnvironmentVariable("DSH_HOME", _originalProcess);
-                    Environment.SetEnvironmentVariable("DSH_HOME", _originalUser, EnvironmentVariableTarget.User);
-                    DshEnvironment.BroadcastEnvironmentChange();
+                    if (canWriteUserEnvironment)
+                    {
+                        Environment.SetEnvironmentVariable("DSH_HOME", _originalUser, EnvironmentVariableTarget.User);
+                        DshEnvironment.BroadcastEnvironmentChange();
 
-                    string restoredUser = Environment.GetEnvironmentVariable("DSH_HOME", EnvironmentVariableTarget.User);
-                    string restoredProcess = Environment.GetEnvironmentVariable("DSH_HOME");
-                    Check((restoredUser ?? "") == (_originalUser ?? ""), "user DSH_HOME is restored");
-                    Check((restoredProcess ?? "") == (_originalProcess ?? ""), "process DSH_HOME is restored");
-                    DshHomeInfo restored = DshEnvironment.GetHomeInfo();
-                    Check(!restored.ProcessOverrides, "restored process and persistent DSH_HOME agree");
+                        string restoredUser = Environment.GetEnvironmentVariable("DSH_HOME", EnvironmentVariableTarget.User);
+                        string restoredProcess = Environment.GetEnvironmentVariable("DSH_HOME");
+                        Check((restoredUser ?? "") == (_originalUser ?? ""), "user DSH_HOME is restored");
+                        Check((restoredProcess ?? "") == (_originalProcess ?? ""), "process DSH_HOME is restored");
+                        DshHomeInfo restored = DshEnvironment.GetHomeInfo();
+                        Check(!restored.ProcessOverrides, "restored process and persistent DSH_HOME agree");
+                    }
+                    else
+                    {
+                        Check((Environment.GetEnvironmentVariable("DSH_HOME") ?? "") == (_originalProcess ?? ""),
+                            "process DSH_HOME is restored");
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -593,6 +614,114 @@ namespace DshMover
                 _builder.AppendLine(message);
                 Console.WriteLine("  [" + _prefix + "] " + message);
             }
+        }
+
+        private static bool ProbeUserEnvironment()
+        {
+            try
+            {
+                Environment.SetEnvironmentVariable("DSH_MOVER_TEST_PROBE", "1", EnvironmentVariableTarget.User);
+                Environment.SetEnvironmentVariable("DSH_MOVER_TEST_PROBE", null, EnvironmentVariableTarget.User);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void TestWorkspaceAndAuditPages()
+        {
+            Console.WriteLine("-- workspace and path audit pages --");
+            string workspace = Path.Combine(_root, "ui-workspace");
+            Directory.CreateDirectory(Path.Combine(workspace, "junk"));
+            File.WriteAllText(Path.Combine(workspace, "junk", "big.txt"), new string('z', 2048), Utf8);
+            string storages = Path.Combine(_source, "storages");
+            Directory.CreateDirectory(storages);
+            string workspaceJson =
+                "{\"global\":{\"defaultWorkspaceId\":\"ws-1\"},\"tables\":{\"workspaces\":{" +
+                "\"ws-1\":{\"path\":\"" + workspace.Replace("\\", "\\\\") + "\",\"title\":\"ui-workspace\"}}}}";
+            File.WriteAllText(Path.Combine(storages, "workspace.json"), workspaceJson, Utf8);
+
+            Check(GetField("_pageWorkspaces") != null, "workspaces page is built");
+            Check(GetField("_navWorkspaces") != null, "workspaces navigation item is built");
+            Check(GetField("_pagePathAudit") != null, "path audit page is built");
+            Check(GetField("_navPathAudit") != null, "path audit navigation item is built");
+            ComboBox combo = GetField<ComboBox>("_wsCombo");
+            TextBox baseBox = GetField<TextBox>("_wsBaseBox");
+            TextBox slimBox = GetField<TextBox>("_wsSlimBox");
+            Check(combo != null && baseBox != null && slimBox != null, "workspace page controls are created");
+            Check(baseBox.Text.Length > 0 && slimBox.Text.Length > 0, "workspace destination defaults are filled");
+            ListView slimList = GetField<ListView>("_wsSlimList");
+            Check(slimList != null && slimList.CheckBoxes && slimList.Columns.Count == 4, "slim list is a checked details view");
+            ListView auditList = GetField<ListView>("_auditList");
+            Check(auditList != null && auditList.CheckBoxes && auditList.Columns.Count == 3, "path audit list is a checked details view");
+
+            // Drive the synchronous population and refresh paths. The async
+            // event handlers need a WinForms message loop, which this console
+            // test host does not run.
+            string detectError;
+            List<WorkspaceInfo> detected = WorkspaceRegistry.Detect(_source, out detectError);
+            SetField("_wsItems", detected);
+            SetField("_loadingWorkspaces", true);
+            combo.Items.Clear();
+            foreach (WorkspaceInfo item in detected)
+            {
+                combo.Items.Add(item.DisplayName);
+            }
+            if (detected.Count > 0)
+            {
+                combo.SelectedIndex = 0;
+            }
+            SetField("_loadingWorkspaces", false);
+            Check(detectError == null && detected.Count == 1 && combo.Items.Count == 1 && combo.SelectedIndex == 0,
+                "workspace page lists a registered workspace");
+            if (detected.Count == 1)
+            {
+                WorkspaceRegistry.Scan(detected[0]);
+                InvokePrivate("SetWorkspaceInfoText", detected[0], false);
+                Label infoLabel = GetField<Label>("_wsInfoLabel");
+                Check(infoLabel.Text.Contains("路径：") && !infoLabel.Text.Contains("正在检查"),
+                    "workspace page shows scanned workspace information");
+
+                string slimError;
+                List<SlimCandidate> candidates = WorkspaceRegistry.ScanSubdirectories(workspace, out slimError);
+                SetField("_wsCandidates", candidates);
+                InvokePrivate("PopulateSlimList");
+                Check(slimError == null && slimList.Items.Count == 1 && slimList.Items[0].Text == "junk",
+                    "workspace page lists slim candidates");
+                if (slimList.Items.Count == 1)
+                {
+                    Check(!slimList.Items[0].Checked, "slim candidates start unchecked");
+                    slimList.Items[0].Checked = true;
+                    Check(((ModernButton)GetField("_btnWsMoveSlim")).Enabled, "workspace slim move button enables for a checked candidate");
+                }
+            }
+            InvokePrivate("RefreshButtonStates");
+
+            string oldPath = Path.Combine(_root, "ui-old-home");
+            string profiles = Path.Combine(_source, "profiles", "desktop");
+            Directory.CreateDirectory(profiles);
+            string configFile = Path.Combine(profiles, "cordis.patch.yml");
+            File.WriteAllText(configFile, "command: '" + oldPath.Replace("\\", "\\\\") + "\\\\bin\\\\tool.exe'\n", Utf8);
+            TextBox oldBox = GetField<TextBox>("_auditOldBox");
+            TextBox newBox = GetField<TextBox>("_auditNewBox");
+            oldBox.Text = oldPath;
+            newBox.Text = _source;
+            string auditError;
+            List<PathHit> hits = PathAudit.FindHits(_source, oldPath, _source, out auditError);
+            SetField("_auditHits", hits);
+            InvokePrivate("PopulateAuditList");
+            InvokePrivate("RefreshButtonStates");
+            Check(auditError == null && auditList.Items.Count == 1, "path audit page lists matching config lines");
+            if (auditList.Items.Count == 1)
+            {
+                Check(auditList.Items[0].Checked, "path audit matches start checked");
+                List<PathHit> checkedHits = InvokePrivate("GetCheckedAuditHits") as List<PathHit>;
+                Check(checkedHits != null && checkedHits.Count == 1, "path audit page collects checked matches");
+                Check(((ModernButton)GetField("_btnAuditFix")).Enabled, "path audit fix button enables for a checked match");
+            }
+            InvokePrivate("RefreshButtonStates");
         }
 
         private static void Check(bool condition, string name)

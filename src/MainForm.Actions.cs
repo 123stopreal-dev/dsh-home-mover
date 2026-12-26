@@ -70,6 +70,8 @@ namespace DshMover
                 ResolveRestartState();
                 await LoadHomeAsync(true);
                 await LoadExtrasAsync();
+                InitPathAuditDefaults();
+                await LoadWorkspacesAsync(false);
                 UpdateAlert();
                 UpdateSidebarStatus();
                 UpdateIdleStatus();
@@ -2027,6 +2029,8 @@ namespace DshMover
             _btnMoveExtras.Enabled = canModify && extrasSelected;
             _btnCleanExtras.Enabled = canModify && CountExistingBackups() > 0;
             ApplyExtraInteractivity();
+            RefreshWorkspaceButtons(idle, canModify);
+            RefreshPathAuditButtons(idle, canModify);
         }
 
         private void SetBusy(bool busy)

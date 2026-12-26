@@ -25,7 +25,7 @@ namespace DshMover
     internal sealed partial class MainForm : Form
     {
         private const string AppTitle = "DSH 数据搬家";
-        private const string AppVersion = "0.2.0";
+        private const string AppVersion = "0.3.0";
 
         private const int SidebarWidth = 236;
         private const int DefaultClientWidth = 1120;
@@ -102,6 +102,47 @@ namespace DshMover
 
         private FlatCheckBox _chkRequireRestart;
         private Label _restartSettingHint;
+
+        // Workspaces page state
+        private List<WorkspaceInfo> _wsItems = new List<WorkspaceInfo>();
+        private List<SlimCandidate> _wsCandidates = new List<SlimCandidate>();
+        private readonly RelocStateStore _wsStore = new RelocStateStore("workspaces.ini");
+        private bool _loadingWorkspaces;
+        private int _wsScanVersion;
+
+        // Path audit page state
+        private List<PathHit> _auditHits = new List<PathHit>();
+
+        // Workspaces page controls
+        private Panel _pageWorkspaces;
+        private Panel _pagePathAudit;
+        private NavItem _navWorkspaces;
+        private NavItem _navPathAudit;
+        private ComboBox _wsCombo;
+        private Label _wsInfoLabel;
+        private TextBox _wsBaseBox;
+        private ModernButton _btnWsBrowse;
+        private ModernButton _btnWsRefresh;
+        private ModernButton _btnWsBrowseBase;
+        private ModernButton _btnWsMoveRoot;
+        private ModernButton _btnWsRestoreRoot;
+        private ModernButton _btnWsCleanBackups;
+        private Label _wsBackupLabel;
+        private TextBox _wsSlimBox;
+        private ModernButton _btnWsBrowseSlim;
+        private ModernButton _btnWsAnalyze;
+        private ModernButton _btnWsMoveSlim;
+        private Label _wsSlimHint;
+        private ListView _wsSlimList;
+
+        // Path audit page controls
+        private TextBox _auditOldBox;
+        private TextBox _auditNewBox;
+        private ModernButton _btnAuditScan;
+        private ModernButton _btnAuditFix;
+        private ListView _auditList;
+        private Label _auditSummaryLabel;
+        private Label _auditHint;
 
         private TextBox _logBox;
         private ModernButton _btnClearLog;
@@ -197,14 +238,20 @@ namespace DshMover
 
             _navMigration = CreateNavItem("迁移首页", "\uE80F", 96);
             _navExtras = CreateNavItem("附加数据", "\uE838", 146);
-            _navSettings = CreateNavItem("设置", "\uE713", 196);
-            _navLog = CreateNavItem("运行记录", "\uE7C3", 246);
+            _navWorkspaces = CreateNavItem("工作区", "\uE8B7", 196);
+            _navPathAudit = CreateNavItem("路径修复", "\uE90F", 246);
+            _navSettings = CreateNavItem("设置", "\uE713", 296);
+            _navLog = CreateNavItem("运行记录", "\uE7C3", 346);
             sidebar.Controls.Add(_navMigration);
             sidebar.Controls.Add(_navExtras);
+            sidebar.Controls.Add(_navWorkspaces);
+            sidebar.Controls.Add(_navPathAudit);
             sidebar.Controls.Add(_navSettings);
             sidebar.Controls.Add(_navLog);
             _navMigration.Click += delegate { ShowPage(_pageMigration, _navMigration); };
             _navExtras.Click += delegate { ShowPage(_pageExtras, _navExtras); };
+            _navWorkspaces.Click += delegate { ShowPage(_pageWorkspaces, _navWorkspaces); };
+            _navPathAudit.Click += delegate { ShowPage(_pagePathAudit, _navPathAudit); };
             _navSettings.Click += delegate { ShowPage(_pageSettings, _navSettings); };
             _navLog.Click += delegate { ShowPage(_pageLog, _navLog); };
 
@@ -280,6 +327,8 @@ namespace DshMover
             BuildBottomBar(main);
             BuildMigrationPage();
             BuildExtrasPage();
+            BuildWorkspacesPage();
+            BuildPathAuditPage();
             BuildSettingsPage();
             BuildLogPage();
         }
@@ -618,7 +667,7 @@ namespace DshMover
             AddLabel(securityCard, "• 旧目录清理前检测新目录写入，并需要二次确认", UiPalette.FontBodySmall, UiPalette.TextSecondary, 16, 88, ContentWidth - 32, 20, true);
             AddLabel(securityCard, "• 附加数据通过目录联接移动，原数据保留为 *.dsh-mover-old 备份", UiPalette.FontBodySmall, UiPalette.TextSecondary, 16, 112, ContentWidth - 32, 20, true);
             AddLabel(securityCard, "• DSH_HOME 主迁移不会创建目录联接，也不会修改程序安装目录", UiPalette.FontBodySmall, UiPalette.TextSecondary, 16, 136, ContentWidth - 32, 20, true);
-            AddLabel(securityCard, "• 插件配置中的旧 DSH_HOME 绝对路径不会自动改写，迁移后请检查", UiPalette.FontBodySmall, UiPalette.TextSecondary, 16, 160, ContentWidth - 32, 20, true);
+            AddLabel(securityCard, "• 插件配置中的旧 DSH_HOME 路径可在“路径修复”页扫描后确认修复", UiPalette.FontBodySmall, UiPalette.TextSecondary, 16, 160, ContentWidth - 32, 20, true);
 
             RoundedPanel aboutCard = AddCard(_pageSettings, ContentLeft, 410, ContentWidth, 120);
             AddCardTitle(aboutCard, "关于", 16, 10);
@@ -674,6 +723,8 @@ namespace DshMover
             }
             _navMigration.Selected = nav == _navMigration;
             _navExtras.Selected = nav == _navExtras;
+            _navWorkspaces.Selected = nav == _navWorkspaces;
+            _navPathAudit.Selected = nav == _navPathAudit;
             _navSettings.Selected = nav == _navSettings;
             _navLog.Selected = nav == _navLog;
             page.Visible = true;

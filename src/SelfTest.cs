@@ -53,6 +53,9 @@ namespace DshMover
                 TestScanAndCopy(root);
                 TestJunctionHandling(root);
                 TestOptionalMove(root);
+                TestWorkspaceRegistry(root);
+                TestRelocator(root);
+                TestPathAudit(root);
             }
             catch (Exception ex)
             {
@@ -337,6 +340,135 @@ namespace DshMover
             Check(!Directory.Exists(source), "junction link is gone");
             Check(Directory.Exists(destination), "destination remains after junction removal");
             LongPathUtil.DeleteDirectory(destination, out error);
+        }
+
+        private static void TestWorkspaceRegistry(string root)
+        {
+            Console.WriteLine("-- workspace registry --");
+            string home = Path.Combine(root, "ws-home");
+            string storages = Path.Combine(home, "storages");
+            Directory.CreateDirectory(storages);
+            string workspaceA = Path.Combine(root, "ws-alpha");
+            string workspaceB = Path.Combine(root, "ws-beta");
+            Directory.CreateDirectory(Path.Combine(workspaceA, "big"));
+            Directory.CreateDirectory(Path.Combine(workspaceA, "small"));
+            File.WriteAllText(Path.Combine(workspaceA, "big", "a.bin"), new string('x', 4096), Utf8);
+            File.WriteAllText(Path.Combine(workspaceA, "small", "b.txt"), "b", Utf8);
+            Directory.CreateDirectory(Path.Combine(workspaceB, "only"));
+            string json =
+                "{\"global\":{\"defaultWorkspaceId\":\"id-b\"},\"tables\":{\"workspaces\":{" +
+                "\"id-a\":{\"path\":\"" + EscapeJson(workspaceA) + "\",\"title\":\"alpha\"}," +
+                "\"id-b\":{\"path\":\"" + EscapeJson(workspaceB) + "\",\"title\":\"beta\"}}}}";
+            File.WriteAllText(Path.Combine(storages, "workspace.json"), json, Utf8);
+
+            string error;
+            List<WorkspaceInfo> list = WorkspaceRegistry.Detect(home, out error);
+            Check(error == null && list.Count == 2, "workspace registry detects registered workspaces");
+            Check(list.Count == 2 && list[0].IsDefault && list[0].Title == "beta", "default workspace is listed first");
+            if (list.Count == 2)
+            {
+                WorkspaceRegistry.Scan(list[0]);
+                Check(list[0].Exists && list[0].Error == null && list[0].Files == 0, "workspace scan handles an empty workspace");
+                WorkspaceRegistry.Scan(list[1]);
+                Check(list[1].Exists && list[1].Error == null && list[1].Files == 2 && list[1].Bytes >= 4096, "workspace scan counts files and bytes");
+                List<SlimCandidate> candidates = WorkspaceRegistry.ScanSubdirectories(workspaceA, out error);
+                Check(error == null && candidates.Count == 2, "slim scan lists direct subdirectories");
+                Check(candidates.Count == 2 && candidates[0].Name == "big" && candidates[1].Name == "small", "slim scan sorts by size");
+            }
+        }
+
+        private static void TestRelocator(string root)
+        {
+            Console.WriteLine("-- workspace relocation --");
+            string source = Path.Combine(root, "reloc-ws");
+            Directory.CreateDirectory(Path.Combine(source, "sub"));
+            File.WriteAllText(Path.Combine(source, "sub", "data.txt"), "reloc data", Utf8);
+            string destinationBase = Path.Combine(root, "reloc-base");
+            string destination = Path.Combine(destinationBase, "reloc-ws");
+            RelocItem item = new RelocItem();
+            item.Id = Relocator.RootRecordPrefix + source;
+            item.Title = "测试工作区";
+            item.SourcePath = source;
+            item.DestinationPath = destination;
+            List<RelocItem> items = new List<RelocItem>();
+            items.Add(item);
+
+            RelocPlan plan = Relocator.BuildPlan(items, new List<string>());
+            Check(plan.Ok, "relocation plan validates");
+            if (!plan.Ok)
+            {
+                Console.WriteLine("  plan error: " + plan.Error);
+                return;
+            }
+            Action<string> logger = delegate(string message) { Console.WriteLine("  [reloc] " + message); };
+            RelocStateStore store = new RelocStateStore("reloc-test.ini");
+            ExtraMoveResult result = Relocator.MoveAll(items, store, false, logger);
+            Check(result.Success && result.Moved.Count == 1, "relocation move succeeds");
+            if (result.Error != null)
+            {
+                Console.WriteLine("  move error: " + result.Error);
+            }
+            Check(LongPathUtil.IsReparsePoint(source), "relocation source became a junction");
+            Check(File.Exists(Path.Combine(destination, "sub", "data.txt")), "relocated data exists at destination");
+            Check(Directory.Exists(source + ".dsh-mover-old"), "relocation backup is retained");
+            Check(store.Load().Count == 1, "relocation record is saved");
+
+            string error;
+            int restored = Relocator.RollbackRecords(store, Relocator.RootRecordPrefix, logger, out error);
+            Check(restored == 1 && error == null, "relocation rollback succeeds");
+            Check(!LongPathUtil.IsReparsePoint(source) && Directory.Exists(source), "relocation source is a real directory again");
+            Check(File.Exists(Path.Combine(source, "sub", "data.txt")), "relocation restores original data");
+            Check(!Directory.Exists(destination), "relocation rollback removes the moved copy");
+            Check(store.Load().Count == 0, "relocation record is removed after rollback");
+
+            RelocItem nested = new RelocItem();
+            nested.Id = "bad";
+            nested.SourcePath = source;
+            nested.DestinationPath = Path.Combine(source, "nested");
+            List<RelocItem> badItems = new List<RelocItem>();
+            badItems.Add(nested);
+            RelocPlan badPlan = Relocator.BuildPlan(badItems, new List<string>());
+            Check(!badPlan.Ok, "relocation rejects a destination inside the source");
+        }
+
+        private static void TestPathAudit(string root)
+        {
+            Console.WriteLine("-- path audit --");
+            string home = Path.Combine(root, "audit-home");
+            string profiles = Path.Combine(home, "profiles", "desktop");
+            Directory.CreateDirectory(profiles);
+            string oldPath = Path.Combine(root, "old-home");
+            string newPath = Path.Combine(root, "new-home");
+            string oldDouble = oldPath.Replace("\\", "\\\\");
+            string newDouble = newPath.Replace("\\", "\\\\");
+            string configFile = Path.Combine(profiles, "cordis.patch.yml");
+            File.WriteAllText(configFile, "bridge:\n  command: '" + oldDouble + "\\bin\\tool.exe'\n", Utf8);
+
+            string error;
+            List<PathHit> hits = PathAudit.FindHits(home, oldPath, newPath, out error);
+            Check(error == null && hits.Count == 1, "path audit finds a doubled-backslash reference");
+            int count;
+            string replaced = PathAudit.ReplaceVariants(
+                "a=" + oldPath + "\\x; b=" + oldPath.Replace("\\", "/") + "/y",
+                oldPath,
+                newPath,
+                out count);
+            Check(count == 2 && replaced.Contains(newPath) && replaced.Contains(newPath.Replace("\\", "/")),
+                "path audit replaces single and forward-slash variants");
+
+            Action<string> logger = delegate(string message) { Console.WriteLine("  [audit] " + message); };
+            PathFixResult fix = PathAudit.ApplyFixes(hits, oldPath, newPath, logger);
+            Check(fix.Success && fix.FilesChanged == 1 && fix.Replacements == 1, "path audit fix rewrites a config file");
+            Check(fix.Backups.Count == 1 && File.Exists(fix.Backups[0]), "path audit keeps a backup copy");
+            string after = File.ReadAllText(configFile, Utf8);
+            Check(after.Contains(newDouble) && !after.Contains(oldDouble), "config now points at the new path");
+            List<PathHit> hitsAfter = PathAudit.FindHits(home, oldPath, newPath, out error);
+            Check(error == null && hitsAfter.Count == 0, "path audit reports no remaining references");
+        }
+
+        private static string EscapeJson(string value)
+        {
+            return value.Replace("\\", "\\\\").Replace("\"", "\\\"");
         }
 
         private static int RunMklinkJunction(string junction, string target)

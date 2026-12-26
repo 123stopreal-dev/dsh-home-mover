@@ -5,12 +5,16 @@ cd /d "%~dp0"
 set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if not exist "%CSC%" goto :nocsc
 if not exist obj mkdir obj
+if not exist obj\tmp mkdir obj\tmp
+set "TEMP=%~dp0obj\tmp"
+set "TMP=%~dp0obj\tmp"
 
 "%CSC%" /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 ^
   /out:obj\DSH-Mover-SelfTest.exe ^
-  /r:System.Core.dll /r:System.Management.dll ^
+  /r:System.Core.dll /r:System.Management.dll /r:System.Web.Extensions.dll ^
   src\SelfTest.cs src\DshEnvironment.cs src\DshProcesses.cs src\DataMigrator.cs src\LongPath.cs ^
-  src\StateStore.cs src\MoverStorage.cs src\SystemState.cs src\OptionalData.cs
+  src\StateStore.cs src\MoverStorage.cs src\SystemState.cs src\OptionalData.cs ^
+  src\Relocator.cs src\WorkspaceRegistry.cs src\PathAudit.cs
 if errorlevel 1 exit /b 1
 
 obj\DSH-Mover-SelfTest.exe
